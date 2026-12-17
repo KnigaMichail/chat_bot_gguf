@@ -55,7 +55,8 @@ def _discussion_root(message):
             root_id = parent.message_id
             break
 
-        root_id = parent.message_id
+        if root_id is None:
+            root_id = parent.message_id
         current = parent
 
     return root_id
