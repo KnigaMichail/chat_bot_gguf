@@ -2,9 +2,9 @@ name: Python checks
 
 on:
   push:
-    branches: [cloud-api-anonymous-chat]
+    branches: [hk47_bot_tg_gpt_v1]
   pull_request:
-    branches: [cloud-api-anonymous-chat]
+    branches: [hk47_bot_tg_gpt_v1]
 
 jobs:
   test:
