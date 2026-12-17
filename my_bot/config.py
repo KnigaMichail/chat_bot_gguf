@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -7,7 +6,7 @@ load_dotenv()
 TG_TOKEN = os.getenv("TG_TOKEN", "").strip()
 
 # OpenAI-compatible API. OpenRouter is the default, but any compatible
-# provider can be used by changing API_BASE_URL and MODEL.
+# provider can be used by changing LLM_BASE_URL and LLM_MODEL.
 API_KEY = (
     os.getenv("LLM_API_KEY")
     or os.getenv("OPENROUTER_API_KEY")
@@ -20,13 +19,6 @@ MODEL = os.getenv("LLM_MODEL", "openrouter/free").strip()
 TEMPERATURE = float(os.getenv("TEMPERATURE", "0.6"))
 MAX_TOKENS = int(os.getenv("MAX_TOKENS", "350"))
 REQUEST_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
-
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR))).resolve()
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-DB_PATH = DATA_DIR / "bot_history.db"
-SECRET_PATH = DATA_DIR / "conversation_secret.key"
 
 # Group participation: direct mentions/replies are always handled.
 # Autonomous replies are intentionally rare and rate-limited per discussion.
