@@ -35,31 +35,31 @@ BOT_USERNAME = (bot.get_me().username or "").lower()
 
 
 def _discussion_root(message):
-    """Find the linked channel post that anchors a Telegram discussion thread."""
-    current = message
-    root_id = getattr(message, "message_thread_id", None)
+    """Return a stable forum topic or linked-channel post ID, if present.
 
+    Ordinary groups use one shared conversation partition. Forum topics use
+    message_thread_id. Linked-channel comments are partitioned by the forwarded
+    channel post that anchors the discussion.
+    """
+    thread_id = getattr(message, "message_thread_id", None)
+    if thread_id is not None:
+        return thread_id
+
+    current = message
     for _ in range(20):
         parent = getattr(current, "reply_to_message", None)
         if parent is None:
-            # Keep Telegram's message_thread_id when the current message is
-            # already a top-level reply in a linked-channel discussion.
-            if root_id is None:
-                root_id = getattr(current, "message_id", None)
             break
 
         if (
             getattr(parent, "forward_origin", None) is not None
             or getattr(parent, "forward_from_chat", None) is not None
         ):
-            root_id = parent.message_id
-            break
+            return parent.message_id
 
-        if root_id is None:
-            root_id = parent.message_id
         current = parent
 
-    return root_id
+    return None
 
 
 def _is_direct_address(message):
