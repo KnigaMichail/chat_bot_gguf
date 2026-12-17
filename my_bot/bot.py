@@ -42,6 +42,8 @@ def _discussion_root(message):
     for _ in range(20):
         parent = getattr(current, "reply_to_message", None)
         if parent is None:
+            # Keep Telegram's message_thread_id when the current message is
+            # already a top-level reply in a linked-channel discussion.
             if root_id is None:
                 root_id = getattr(current, "message_id", None)
             break
