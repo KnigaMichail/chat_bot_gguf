@@ -22,7 +22,7 @@ MAX_TOKENS = int(os.getenv("MAX_TOKENS", "350"))
 REQUEST_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data"))).resolve()
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR))).resolve()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DATA_DIR / "bot_history.db"
