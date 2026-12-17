@@ -1,0 +1,19 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.key
+
+# Runtime data and logs
+data/
+*.db
+*.db-shm
+*.db-wal
+*.jsonl
+bot_logs*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
