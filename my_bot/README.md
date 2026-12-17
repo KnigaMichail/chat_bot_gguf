@@ -1,138 +1,114 @@
-# Telegram Bot с локальной LLM (HK-47)
+# HK-47 Telegram Bot — Cloud API edition
 
-Telegram-бот с локальной языковой моделью GGUF, работающей через `llama-cpp-python`.
+Telegram bot in the style of HK-47 from Star Wars: KOTOR. This version uses an OpenAI-compatible cloud inference API; no local GGUF model or GPU is required.
 
-## Возможности
+## Features
 
-- Общение с локальной языковой моделью.
-- Сохранение истории диалогов в SQLite.
-- Контекст последних сообщений при генерации ответов.
-- Фильтрация сообщений.
-- Запись событий и ошибок в JSONL-лог.
-- Стиль ответов HK-47 из Star Wars: KOTOR.
+- HK-47 persona and the existing profanity filter.
+- OpenAI-compatible model API, configurable through environment variables.
+- No application logs containing usernames, author IDs, raw chat IDs, message IDs, message text, prompts, or generated replies.
+- SQLite conversation history separated by private chat / Telegram discussion thread.
+- Telegram chat/thread identifiers are converted to keyed HMAC-SHA256 digests before storage. Author identifiers are never stored.
+- Automatic migration from the old SQLite schema: the legacy raw `chat_id` column is not retained in the migrated table.
+- In groups the bot normally stays quiet; it responds to direct @mentions and replies to its own messages, with rare autonomous interventions and a per-thread cooldown.
+- Replies remain Telegram replies to the triggering message, preserving linked-channel discussion placement.
 
-## Требования
+## Files
 
-- Windows 10/11.
-- Python 3.10.
-- Telegram-аккаунт.
-- GGUF-модель, совместимая с `llama-cpp-python`.
-- Достаточно оперативной памяти и ресурсов видеокарты для выбранной модели.
-
-## 1. Создание Telegram-бота
-
-1. Откройте Telegram и найдите [@BotFather](https://t.me/BotFather).
-2. Отправьте команду `/newbot`.
-3. Укажите имя и username бота.
-4. Скопируйте полученный API-токен. Он понадобится при настройке проекта.
-
-**Не публикуйте токен в открытом доступе.**
-
-## 2. Подготовка проекта
-
-Скачайте репозиторий:
-
-```powershell
-git clone https://github.com/KnigaMichail/chat_bot_gguf.git
-cd chat_bot_gguf
-```
-
-Создайте папку для моделей:
-
-```powershell
-mkdir models
-```
-
-Поместите скачанную GGUF-модель в эту папку. Например:
+Run commands from `my_bot/`:
 
 ```text
-chat_bot_gguf/
-├── models/
-│   └── model.gguf
-├── bot.py
-├── config.py
-├── local_gpt.py
-├── database.py
-├── utils.py
-├── requirements.txt
-└── README.md
+bot.py
+config.py
+database.py
+local_gpt.py
+utils.py
+requirements.txt
+Dockerfile
+Procfile
+.env.example
+.gitignore
 ```
 
-Сама модель в репозиторий не входит. Её необходимо скачать отдельно.
+## 1. Telegram setup
 
-## 3. Настройка переменных окружения
+Create a bot using [@BotFather](https://t.me/BotFather) and save its token as `TG_TOKEN`.
 
-В корневой папке проекта создайте файл `.env`.
+For passive participation in group discussions, Telegram must deliver ordinary group messages to the bot. Review the BotFather privacy-mode setting and group permissions. The bot ignores messages from other bots and currently processes text messages only.
 
-Пример содержимого:
+## 2. LLM provider
 
-```env
-TG_TOKEN=токен_вашего_бота
-MODEL_PATH=models/model.gguf
-TEMPERATURE=0.3
-MAX_TOKENS=350
-```
+The client uses the OpenAI-compatible Chat Completions endpoint. Defaults point to OpenRouter, but another compatible provider can be used by changing `LLM_BASE_URL` and `LLM_MODEL`.
 
-Замените значения на свои.
+Set these environment variables in the hosting dashboard, or in a local untracked `.env` file:
 
-**Важно:** в текущей версии `local_gpt.py` путь к модели, температура и количество токенов заданы непосредственно в коде. Поэтому изменения `MODEL_PATH`, `TEMPERATURE` и `MAX_TOKENS` в `.env` пока не влияют на генерацию. Для использования этих настроек необходимо подключить их в `local_gpt.py`.
+| Variable | Purpose |
+|---|---|
+| `TG_TOKEN` | Telegram bot token |
+| `LLM_API_KEY` | Provider API key |
+| `LLM_BASE_URL` | API base URL |
+| `LLM_MODEL` | Exact model identifier supported by provider |
+| `TEMPERATURE` | Generation temperature |
+| `MAX_TOKENS` | Maximum answer tokens |
+| `LLM_TIMEOUT` | API timeout in seconds |
+| `DATA_DIR` | Persistent directory for SQLite and HMAC secret |
+| `AUTONOMOUS_REPLY_PROBABILITY` | Chance of unsolicited group intervention per eligible message |
+| `AUTONOMOUS_COOLDOWN_SECONDS` | Minimum interval between unsolicited replies in a discussion |
 
-## 4. Установка зависимостей
+The default model alias `openrouter/free` routes requests among available free models. It is not a guarantee of stable model selection, availability, response quality, or uninterrupted free usage. Free models have rate limits; check the current [OpenRouter free-model catalogue](https://openrouter.ai/collections/free-models) and [pricing/limits](https://openrouter.ai/pricing). For predictable behavior, set `LLM_MODEL` to a specific model available to your account.
 
-Создайте виртуальное окружение:
+## 3. Local run
 
-```powershell
-py -3.10 -m venv .venv
-```
+Python 3.10+ is recommended.
 
-Активируйте его:
+```bash
+python -m venv .venv
+# Windows PowerShell:
+.venv\\Scripts\\Activate.ps1
+# Linux/macOS:
+source .venv/bin/activate
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-Установите зависимости:
-
-```powershell
-python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-В `requirements.txt` перечислены:
-
-- `pyTelegramBotAPI` — взаимодействие с Telegram API.
-- `llama-cpp-python` — запуск локальной GGUF-модели.
-- `python-dotenv` — чтение переменных из `.env`.
-
-**Примечание:** установка `llama-cpp-python` с поддержкой CUDA на Windows может потребовать отдельной настройки сборки. Установка зависимостей сама по себе не гарантирует работу GPU-ускорения.
-
-## 5. Запуск бота
-
-После настройки окружения и модели выполните:
-
-```powershell
+# Copy .env.example to .env and fill in TG_TOKEN and LLM_API_KEY
 python bot.py
 ```
 
-Если настройки корректны, бот подключится к Telegram и начнёт принимать сообщения.
+## 4. Cloud deployment
 
-## 6. Логи и база данных
+This is a continuously running polling worker, not a web service. Deploy it as a background worker or a single Docker container.
 
-При работе проекта используются:
+1. Connect the GitHub repository to a host that supports always-on background workers.
+2. Select branch `cloud-api-anonymous-chat`.
+3. Set the project/root directory or Docker build context to `my_bot`.
+4. Build from the included `Dockerfile` (or install `requirements.txt`).
+5. Start command: `python bot.py` (the included `Procfile` also declares this worker).
+6. Add the environment variables from section 2.
+7. Attach persistent storage and set `DATA_DIR` to its mount path, for example `/var/data`.
 
-- `bot_history.db` — база данных истории сообщений.
-- `bot_logs.jsonl` — журнал событий и ошибок.
+Run exactly one worker instance for this bot token. Multiple polling processes compete for the same Telegram updates.
 
-Логи записываются в формате JSONL. Для ограничения размера журнала используется ротация файлов.
+**Persistent storage matters.** The database and HMAC secret must survive restarts and redeploys. Without a persistent volume, the host may erase them. On Render, persistent disks are available for paid services/workers and cost extra; see [current pricing](https://render.com/pricing) and [disk documentation](https://render.com/docs/disks). A free sleeping web-service plan is not suitable for an always-on polling worker.
 
-## Безопасность
+## 5. Privacy and data handling
 
-Не загружайте в публичный репозиторий:
+- Application logs contain operational event types and exception classes only; they do not include usernames, author IDs, raw chat IDs, message IDs, message text, prompts, or responses.
+- SQLite stores conversation text so the bot can maintain context. Users may include personal information in those messages, so the database still needs protection.
+- SQLite stores only keyed HMAC digests as conversation partition identifiers, not raw Telegram chat/thread IDs. The HMAC secret is saved in `DATA_DIR/conversation_secret.key`.
+- Keep `DATA_DIR` persistent and private. Losing the HMAC secret changes conversation keys and makes existing history inaccessible under its former partitions.
+- The previous database schema is migrated automatically at startup; raw `chat_id` values are not copied into the new table.
+- Recent conversation text is sent to the configured LLM provider to generate replies. It is therefore processed outside your hosting environment and is subject to that provider's data-retention and model-training policies. Do not promise users that message content never leaves your infrastructure.
+- Never commit `.env`, `*.key`, `*.db`, or logs. The included `.gitignore` excludes them for future commits; it does not erase files already present in Git history.
 
-- `.env` — содержит Telegram-токен.
-- `.venv/` — виртуальное окружение.
-- `models/` — файлы языковых моделей.
-- `*.db` — локальные базы данных.
-- `*.jsonl` — журналы работы бота.
+## 6. Group behavior
 
-Для этого используйте `.gitignore`.
+- Private chats: responds to text messages.
+- Groups: responds to direct @mentions and replies to the bot's own messages.
+- Groups: may occasionally join an unaddressed discussion. Defaults are 2.5% per eligible message and a 30-minute cooldown per discussion.
+- The bot ignores other bots and non-text messages.
+- Replies are sent with Telegram's `reply_to_message_id`, so a response to a comment remains in its corresponding discussion thread.
+
+## 7. Notes
+
+- `utils.py` retains the existing profanity list and filtering behavior.
+- `local_gpt.py` keeps its historical filename to avoid changing the existing import path, but now calls the cloud API.
+- No GGUF model file, CUDA, or local inference runtime is required.
