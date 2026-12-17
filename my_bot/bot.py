@@ -10,14 +10,7 @@ from config import (
     AUTONOMOUS_REPLY_PROBABILITY,
     TG_TOKEN,
 )
-from database import (
-    add_message,
-    can_autonomously_reply,
-    get_history,
-    init_db,
-    make_conversation_key,
-    mark_autonomous_reply,
-)
+from conversation import ConversationMemory
 from utils import contains_bad_words, safe_ask
 
 if not TG_TOKEN:
@@ -29,24 +22,27 @@ logging.basicConfig(
 )
 log = logging.getLogger("hk47")
 
-init_db()
+# Context and cooldowns exist only in RAM. A restart intentionally clears them.
+memory = ConversationMemory(max_messages=30, max_conversations=100, ttl_seconds=86400)
 bot = telebot.TeleBot(TG_TOKEN, threaded=True)
 BOT_USERNAME = (bot.get_me().username or "").lower()
 
 
 def _discussion_root(message):
-    """Return a stable forum topic or linked-channel post ID, if present.
+    """Identify the Telegram post/topic that anchors this discussion.
 
-    Ordinary groups use one shared conversation partition. Forum topics use
-    message_thread_id. Linked-channel comments are partitioned by the forwarded
-    channel post that anchors the discussion.
+    Linked-channel comments are grouped by their automatic-forward message.
+    Forum topics use message_thread_id. Ordinary reply chains use their oldest
+    available parent. An unthreaded group message starts its own context so
+    unrelated channel posts can never inherit a shared group-wide history.
     """
     thread_id = getattr(message, "message_thread_id", None)
     if thread_id is not None:
-        return thread_id
+        return ("topic", thread_id)
 
     current = message
-    for _ in range(20):
+    oldest_parent_id = None
+    for _ in range(100):
         parent = getattr(current, "reply_to_message", None)
         if parent is None:
             break
@@ -56,11 +52,27 @@ def _discussion_root(message):
             or getattr(parent, "forward_origin", None) is not None
             or getattr(parent, "forward_from_chat", None) is not None
         ):
-            return parent.message_id
+            return ("channel_post", parent.message_id)
 
+        oldest_parent_id = parent.message_id
         current = parent
 
-    return None
+    if oldest_parent_id is not None:
+        return ("reply_chain", oldest_parent_id)
+
+    # A top-level group message is an isolated conversation unless replies
+    # attach to it. This is safer than carrying context between unrelated posts.
+    return ("message", message.message_id)
+
+
+def _conversation_key(message):
+    if message.chat.type == "private":
+        return ("private", message.chat.id)
+    return ("group", message.chat.id, _discussion_root(message))
+
+
+def _is_channel_forward(message):
+    return bool(getattr(message, "is_automatic_forward", False))
 
 
 def _is_direct_address(message):
@@ -71,24 +83,19 @@ def _is_direct_address(message):
     if BOT_USERNAME and f"@{BOT_USERNAME}" in text:
         return True
 
-    if message.reply_to_message:
-        replied = message.reply_to_message
-        if replied.from_user and replied.from_user.is_bot:
-            replied_username = (replied.from_user.username or "").lower()
-            if replied_username == BOT_USERNAME:
-                return True
+    replied = message.reply_to_message
+    if replied and replied.from_user and replied.from_user.is_bot:
+        replied_username = (replied.from_user.username or "").lower()
+        return replied_username == BOT_USERNAME
 
     return False
 
 
 def _should_answer(message, conversation_key):
-    if message.chat.type == "private":
-        return True
-    if _is_direct_address(message):
+    if message.chat.type == "private" or _is_direct_address(message):
         return True
 
-    # Occasional unsolicited participation in group discussions.
-    if not can_autonomously_reply(
+    if not memory.can_autonomously_reply(
         conversation_key, AUTONOMOUS_COOLDOWN_SECONDS
     ):
         return False
@@ -114,39 +121,42 @@ def chat_with_gpt(message):
         return
     if message.from_user and message.from_user.is_bot:
         return
+    # The automatic copy of a channel post is only a discussion anchor.
+    if _is_channel_forward(message):
+        return
 
-    # The key is a keyed digest of the chat + discussion root. No author ID,
-    # username, raw chat ID, or message text is written to application logs.
-    root_id = _discussion_root(message)
-    conversation_key = make_conversation_key(message.chat.id, root_id)
+    conversation_key = _conversation_key(message)
+
+    if contains_bad_words(message.text):
+        if _is_direct_address(message) or message.chat.type == "private":
+            bot.send_message(
+                chat_id=message.chat.id,
+                text="[Возражение] Ваши органические выделения речи нарушают "
+                     "мои протоколы этикета. Соблюдайте правила, мешок с костями.",
+                reply_to_message_id=message.message_id,
+            )
+        return
+
+    # Every human text message contributes to the current post's context,
+    # even when HK-47 chooses not to answer it.
+    memory.add_message(conversation_key, "user", message.text)
 
     if not _should_answer(message, conversation_key):
         return
 
-    if contains_bad_words(message.text):
-        bot.send_message(
-            chat_id=message.chat.id,
-            text="[Возражение] Ваши органические выделения речи нарушают "
-                 "мои протоколы этикета. Соблюдайте правила, мешок с костями.",
-            reply_to_message_id=message.message_id,
-        )
-        return
-
-    add_message(conversation_key, "user", message.text)
     thinking_msg = None
-
     try:
         thinking_msg = bot.send_message(
             chat_id=message.chat.id,
             text="🤨",
             reply_to_message_id=message.message_id,
         )
-        prompt = get_history(conversation_key, limit=10)
+        prompt = memory.get_prompt(conversation_key)
         answer = safe_ask(prompt)
         if not answer or not answer.strip():
             answer = "[Ошибка] Я не могу сформулировать ответ."
 
-        add_message(conversation_key, "assistant", answer)
+        memory.add_message(conversation_key, "assistant", answer)
         bot.send_message(
             chat_id=message.chat.id,
             text=answer[:4000],
@@ -154,10 +164,9 @@ def chat_with_gpt(message):
         )
 
         if message.chat.type != "private" and not _is_direct_address(message):
-            mark_autonomous_reply(conversation_key)
+            memory.mark_autonomous_reply(conversation_key)
 
     except ApiTelegramException as exc:
-        # Telegram errors can contain request details; do not dump them.
         log.error("Telegram API request failed (%s)", type(exc).__name__)
     except Exception as exc:
         log.error("Message processing failed (%s)", type(exc).__name__)
