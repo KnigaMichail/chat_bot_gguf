@@ -52,7 +52,8 @@ def _discussion_root(message):
             break
 
         if (
-            getattr(parent, "forward_origin", None) is not None
+            getattr(parent, "is_automatic_forward", False)
+            or getattr(parent, "forward_origin", None) is not None
             or getattr(parent, "forward_from_chat", None) is not None
         ):
             return parent.message_id
