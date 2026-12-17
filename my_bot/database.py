@@ -74,6 +74,12 @@ def init_db():
                     ],
                 )
                 conn.execute("DROP TABLE messages_legacy")
+                # Force deleted legacy rows out of the SQLite WAL and rebuild
+                # the database file so the former raw chat_id column is not
+                # left behind in free pages.
+                conn.commit()
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.execute("VACUUM")
         else:
             conn.execute("""
                 CREATE TABLE messages (
