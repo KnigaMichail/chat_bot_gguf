@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.key
+*.db
+*.db-shm
+*.db-wal
+*.jsonl
+data/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.git/
