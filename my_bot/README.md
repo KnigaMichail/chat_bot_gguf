@@ -7,10 +7,11 @@ Telegram bot in the style of HK-47 from Star Wars: KOTOR. This version uses an O
 - HK-47 persona and the existing profanity filter.
 - OpenAI-compatible model API, configurable through environment variables.
 - No application logs containing usernames, author IDs, raw chat IDs, message IDs, message text, prompts, or generated replies.
-- SQLite conversation history separated by private chat / Telegram discussion thread.
-- Telegram chat/thread identifiers are converted to keyed HMAC-SHA256 digests before storage. Author identifiers are never stored.
-- Automatic migration from the old SQLite schema: the legacy raw `chat_id` column is not retained in the migrated table.
-- In groups the bot normally stays quiet; it responds to direct @mentions and replies to its own messages, with rare autonomous interventions and a per-thread cooldown.
+- Conversation context is kept only in RAM: the latest 30 messages per Telegram discussion.
+- Every linked-channel post has its own independent context. A new post starts a new conversation.
+- The bot also keeps its autonomous-reply cooldown in RAM. No SQLite database, HMAC key, or persistent disk is required for bot memory.
+- A restart clears all conversation context and cooldowns. Pending Telegram updates are skipped at startup.
+- In groups the bot normally stays quiet; it responds to direct @mentions and replies to its own messages, with rare autonomous interventions and a per-discussion cooldown.
 - Replies remain Telegram replies to the triggering message, preserving linked-channel discussion placement.
 
 ## Files
@@ -20,7 +21,7 @@ Run commands from `my_bot/`:
 ```text
 bot.py
 config.py
-database.py
+conversation.py
 local_gpt.py
 utils.py
 requirements.txt
@@ -51,7 +52,6 @@ Set these environment variables in the hosting dashboard, or in a local untracke
 | `TEMPERATURE` | Generation temperature |
 | `MAX_TOKENS` | Maximum answer tokens |
 | `LLM_TIMEOUT` | API timeout in seconds |
-| `DATA_DIR` | Persistent directory for SQLite and HMAC secret |
 | `AUTONOMOUS_REPLY_PROBABILITY` | Chance of unsolicited group intervention per eligible message |
 | `AUTONOMOUS_COOLDOWN_SECONDS` | Minimum interval between unsolicited replies in a discussion |
 
@@ -78,37 +78,35 @@ python bot.py
 This is a continuously running polling worker, not a web service. Deploy it as a background worker or a single Docker container.
 
 1. Connect the GitHub repository to a host that supports always-on background workers.
-2. Select branch `cloud-api-anonymous-chat`.
+2. Select branch `hk47_bot_tg_gpt_v1`.
 3. Set the project/root directory or Docker build context to `my_bot`.
 4. Build from the included `Dockerfile` (or install `requirements.txt`).
 5. Start command: `python bot.py` (the included `Procfile` also declares this worker).
 6. Add the environment variables from section 2.
-7. Attach persistent storage and set `DATA_DIR` to its mount path, for example `/var/data`.
 
 Run exactly one worker instance for this bot token. Multiple polling processes compete for the same Telegram updates.
 
-**Persistent storage matters.** The database and HMAC secret must survive restarts and redeploys. Without a persistent volume, the host may erase them. On Render, persistent disks are available for paid services/workers and cost extra; see [current pricing](https://render.com/pricing) and [disk documentation](https://render.com/docs/disks). A free sleeping web-service plan is not suitable for an always-on polling worker.
+**No persistent volume is needed for conversation memory.** The bot does not write chat history to a database or files. The hosting platform still needs to keep the worker running; a sleeping or frequently stopped free service will interrupt replies and clear the in-memory context.
 
 ## 5. Privacy and data handling
 
+- The bot does not persist Telegram message text, prompts, generated replies, conversation IDs, or author IDs in its own database.
 - Application logs contain operational event types and exception classes only; they do not include usernames, author IDs, raw chat IDs, message IDs, message text, prompts, or responses.
-- SQLite stores conversation text so the bot can maintain context. Users may include personal information in those messages, so the database still needs protection.
-- SQLite stores only keyed HMAC digests as conversation partition identifiers, not raw Telegram chat/thread IDs. The HMAC secret is saved in `DATA_DIR/conversation_secret.key`.
-- Keep `DATA_DIR` persistent and private. Losing the HMAC secret changes conversation keys and makes existing history inaccessible under its former partitions.
-- The previous database schema is migrated automatically at startup; raw `chat_id` values are not copied into the new table.
+- The latest 30 messages per discussion are held temporarily in process memory and discarded when the process restarts. Old conversations are also evicted after 24 hours of inactivity or when the in-memory conversation limit is reached.
 - Recent conversation text is sent to the configured LLM provider to generate replies. It is therefore processed outside your hosting environment and is subject to that provider's data-retention and model-training policies. Do not promise users that message content never leaves your infrastructure.
-- Never commit `.env`, `*.key`, `*.db`, or logs. The included `.gitignore` excludes them for future commits; it does not erase files already present in Git history.
+- Never commit `.env` or provider credentials.
 
 ## 6. Group behavior
 
 - Private chats: responds to text messages.
 - Groups: responds to direct @mentions and replies to the bot's own messages.
 - Groups: may occasionally join an unaddressed discussion. Defaults are 2.5% per eligible message and a 30-minute cooldown per discussion.
-- The bot ignores other bots and non-text messages.
+- The bot ignores other bots, automatic forwarded channel-post anchors, and non-text messages.
 - Replies are sent with Telegram's `reply_to_message_id`, so a response to a comment remains in its corresponding discussion thread.
+- Each linked-channel post is treated as a separate discussion. If Telegram does not provide a detectable reply/topic anchor for a group message, that top-level message starts an isolated context rather than reusing another post's history.
 
 ## 7. Notes
 
 - `utils.py` retains the existing profanity list and filtering behavior.
 - `local_gpt.py` keeps its historical filename to avoid changing the existing import path, but now calls the cloud API.
-- No GGUF model file, CUDA, or local inference runtime is required.
+- No GGUF model file, CUDA, SQLite, persistent disk, or local inference runtime is required.
